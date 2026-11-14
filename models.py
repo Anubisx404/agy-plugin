@@ -19,18 +19,27 @@ logger = logging.getLogger(__name__)
 ANSI_RE = re.compile(r"\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])")
 
 EFFORTS = ("low", "medium", "high")
-_EFFORT_RANK = {"low": 0, "medium": 1, "high": 2}
+# agy --effort accepts low|medium|high|xhigh|max; only some models list xhigh/max variants.
+ALL_EFFORTS = ("low", "medium", "high", "xhigh", "max")
+_EFFORT_RANK = {e: i for i, e in enumerate(ALL_EFFORTS)}
 DEFAULT_MODEL = "gemini-3.8-flash"
 DEFAULT_EFFORT = "medium"
 
-# Efforts agy accepts per base model. agy lists effort variants as `<base>-<effort>` and takes
-# `--effort`; a model listed by bare name takes no `--effort`. `agy models` is the source of truth;
-# this table only answers before the catalog is loaded and when `agy models` fails.
 KNOWN_EFFORTS: dict[str, tuple[str, ...]] = {
+    "gemini-4-hydrogen": ("low", "medium", "high", "xhigh"),
+    "gemini-4-argon": ("low", "medium", "high"),
+    "gemini-pro-orchestrator-g1-pro": (),
     "gemini-3.8-flash": ("low", "medium", "high"),
+    "gemini-3.8-flash-cyber": ("low", "medium", "high"),
     "gemini-3.7-flash": ("low", "medium", "high"),
     "gemini-3.6-flash": ("low", "medium", "high"),
+    "gemini-3.5-flash": ("low", "medium", "high"),
+    "gemini-3.5-flash-lite": ("low", "medium", "high"),
+    "gemini-3.1-flash-lite": ("low", "medium", "high"),
     "gemini-3.1-pro": ("low", "high"),
+    "gemini-2.5-pro": ("low", "high"),
+    "gemini-2.5-flash": ("low", "medium", "high"),
+    "gemini-2.5-flash-lite": ("low", "medium", "high"),
     "claude-opus-5-5": ("low", "medium", "high"),
     "claude-sonnet-5-5": ("low", "medium", "high"),
     "claude-opus-4-6-thinking": (),
@@ -40,11 +49,18 @@ KNOWN_EFFORTS: dict[str, tuple[str, ...]] = {
 
 FALLBACK_MODELS: tuple[str, ...] = tuple(KNOWN_EFFORTS)
 
-# Short names -> base model. An effort suffix may follow any alias (`flash-high`, `pro-low`).
 MODEL_ALIASES: dict[str, str] = {
     "default": "gemini-3.8-flash",
     "flash": "gemini-3.8-flash",
     "gemini-flash": "gemini-3.8-flash",
+    "flash-lite": "gemini-3.5-flash-lite",
+    "gemini-flash-lite": "gemini-3.5-flash-lite",
+    "cyber": "gemini-3.8-flash-cyber",
+    "hydrogen": "gemini-4-hydrogen",
+    "gemini-hydrogen": "gemini-4-hydrogen",
+    "orchestrator": "gemini-pro-orchestrator-g1-pro",
+    "argon": "gemini-4-argon",
+    "gemini-argon": "gemini-4-argon",
     "pro": "gemini-3.1-pro",
     "gemini-pro": "gemini-3.1-pro",
     "sonnet": "claude-sonnet-5-5",
@@ -55,16 +71,12 @@ MODEL_ALIASES: dict[str, str] = {
     "gpt-oss": "gpt-oss-120b",
 }
 
-# When the account's catalog lacks the requested base, the newest catalog model of the same
-# family is used instead (e.g. claude-opus-5-5 -> claude-opus-4-6-thinking on older plans).
-_FAMILIES = ("opus", "sonnet", "flash", "pro", "gpt-oss")
+_FAMILIES = ("opus", "sonnet", "hydrogen", "argon", "orchestrator", "flash", "pro", "gpt-oss")
 
-# Native windows, and agy's own trajectory limit. agy checkpoints a trajectory at ~239,616 tokens
-# (256k minus 16k reserved output) regardless of the model, so the declared window is capped there
-# to make Hermes compress before agy silently truncates.
 AGY_TRAJECTORY_LIMIT = 239_000
 _NATIVE_CONTEXT: tuple[tuple[str, int], ...] = (
     ("gemini-3.1-pro", 2_097_152),
+    ("gemini-2.5-pro", 2_097_152),
     ("gemini", 1_048_576),
     ("claude", 200_000),
     ("gpt-oss", 131_072),
@@ -87,7 +99,7 @@ def strip_ansi(text: str) -> str:
 
 def split_effort_suffix(model: str) -> tuple[str, str | None]:
     """``gemini-3.8-flash-high`` -> (``gemini-3.8-flash``, ``high``)."""
-    for effort in ("medium", "high", "low"):
+    for effort in ("medium", "xhigh", "high", "low", "max"):
         if model.endswith(f"-{effort}"):
             return model[: -(len(effort) + 1)], effort
     return model, None
@@ -104,8 +116,12 @@ def normalize_effort(effort: Any) -> str | None:
         return "low"
     if e in ("medium", "default", "auto"):
         return "medium"
-    if e in ("high", "xhigh", "max", "maximum", "ultra"):
+    if e == "high":
         return "high"
+    if e in ("xhigh", "extra-high", "extra_high"):
+        return "xhigh"
+    if e in ("max", "maximum", "ultra"):
+        return "max"
     return None
 
 
@@ -201,13 +217,28 @@ def _family_substitute(base: str, catalog: dict[str, tuple[str, ...]]) -> str | 
     for family in _FAMILIES:
         if family in base:
             vendor = base.split("-", 1)[0]
-            matches = [k for k in catalog if family in k and k.startswith(vendor)]
+            # The orchestrator id contains "pro" but is a different product; never substitute it
+            # for a regular model request.
+            matches = [
+                k
+                for k in catalog
+                if family in k and k.startswith(vendor) and (family == "orchestrator" or "orchestrator" not in k)
+            ]
+            if not matches and family == "pro":
+                # Gemini Pro tiers are no longer listed; Argon is the current Pro-class model.
+                matches = [k for k in catalog if "argon" in k and k.startswith(vendor)]
             if matches:
                 return max(matches, key=_natural_key)
     return None
 
 
 def _heuristic_efforts(base: str, has_suffix: bool) -> tuple[str, ...]:
+    if base.startswith("gemini-") and "hydrogen" in base:
+        return ("low", "medium", "high", "xhigh")
+    if base.startswith("gemini-") and "orchestrator" in base:
+        return ()
+    if base.startswith("gemini-") and "argon" in base:
+        return EFFORTS
     if base.startswith("gemini-") and "pro" in base:
         return ("low", "high")
     if base.startswith("gemini-") and "flash" in base:

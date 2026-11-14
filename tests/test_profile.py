@@ -27,7 +27,7 @@ def test_reasoning_effort_is_forwarded():
     p = plugin.antigravity
     assert p.build_api_kwargs_extras(reasoning_config={"enabled": True, "effort": "xhigh"}) == (
         {},
-        {"reasoning_effort": "high"},
+        {"reasoning_effort": "xhigh"},
     )
     assert p.build_api_kwargs_extras(reasoning_config={"enabled": False}) == ({}, {"reasoning_effort": "low"})
     assert p.build_api_kwargs_extras(reasoning_config=None) == ({}, {})

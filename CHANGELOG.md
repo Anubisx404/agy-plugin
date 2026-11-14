@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- Gemini 4 Hydrogen (`gemini-4-hydrogen`, efforts low/medium/high/xhigh; aliases `hydrogen`, `gemini-hydrogen`) and the Antigravity orchestrator (`gemini-pro-orchestrator-g1-pro`, no effort variants; alias `orchestrator`).
+- `xhigh` and `max` efforts pass through to `agy --effort` when a model supports them, otherwise the nearest supported effort is used.
+- Gemini 4 Argon (`gemini-4-argon`, efforts low/medium/high) in the known-model table, fallback list and capabilities; aliases `argon` and `gemini-argon`; `argon` model family so a missing Argon version falls back to the newest listed Argon rather than Flash.
+
+### Fixed
+- `gemini-4-hydrogen-xhigh` was parsed as a separate model without efforts.
+- `pro` requests (e.g. `gemini-3.1-pro`) were substituted with the orchestrator because its id contains "pro"; they now fall back to Gemini 4 Argon.
+
 ## v4.0.0 — 2026-10-13
 
 ### Added

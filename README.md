@@ -125,8 +125,13 @@ model:
 hermes -z "What is the capital of France?" --provider antigravity -m gemini-3.8-flash
 ```
 
-Aliases: `flash`, `pro`, `sonnet`, `opus`, `gpt-oss`, each optionally followed by `-low`, `-medium`
-or `-high`.
+Aliases: `flash`, `pro`, `argon`, `sonnet`, `opus`, `gpt-oss`, each optionally followed by `-low`, `-medium`
+or `-high`. `argon` resolves to Gemini 4 Argon (`gemini-4-argon`, low/medium/high):
+
+```text
+/model antigravity gemini-4-argon
+/model agy argon-high
+```
 
 ## Configuration
 

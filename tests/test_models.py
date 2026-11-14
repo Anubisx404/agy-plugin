@@ -34,8 +34,9 @@ def test_split_effort_suffix():
 
 
 def test_normalize_effort_maps_hermes_vocabulary():
-    assert models.normalize_effort("xhigh") == "high"
-    assert models.normalize_effort("max") == "high"
+    assert models.normalize_effort("xhigh") == "xhigh"
+    assert models.normalize_effort("max") == "max"
+    assert models.normalize_effort("ultra") == "max"
     assert models.normalize_effort("minimal") == "low"
     assert models.normalize_effort("none") == "low"
     assert models.normalize_effort("Medium") == "medium"
@@ -121,3 +122,78 @@ def test_fetch_models_from_fake_agy(fake_agy):
     listed = models.fetch_models()
     assert listed[:2] == ["gemini-3.8-flash", "gemini-3.1-pro"]
     assert "claude-sonnet-4-6" in listed
+
+
+ARGON_CATALOG_TEXT = """\
+gemini-4-argon-medium     Gemini 4 Argon (Medium)
+gemini-4-argon-high       Gemini 4 Argon (High)
+gemini-4-argon-low        Gemini 4 Argon (Low)
+gemini-3.8-flash-high     Gemini 3.8 Flash (High)
+"""
+
+
+def test_gemini_4_argon_parsed_from_live_catalog_format():
+    catalog = models.parse_catalog(ARGON_CATALOG_TEXT)
+    assert catalog["gemini-4-argon"] == ("low", "medium", "high")
+    assert models.resolve_model("gemini-4-argon", catalog=catalog) == ("gemini-4-argon-medium", "medium")
+    assert models.resolve_model("gemini-4-argon-low", "xhigh", catalog=catalog) == ("gemini-4-argon-high", "high")
+
+
+def test_gemini_4_argon_aliases_known_table_and_capabilities():
+    catalog = models.parse_catalog(ARGON_CATALOG_TEXT)
+    assert models.resolve_model("argon", catalog=catalog) == ("gemini-4-argon-medium", "medium")
+    assert models.resolve_model("antigravity/argon-high", catalog=catalog) == ("gemini-4-argon-high", "high")
+    assert models.resolve_model("gemini-argon-low", catalog=catalog) == ("gemini-4-argon-low", "low")
+    # before the catalog loads / when `agy models` fails
+    assert models.resolve_model("argon", "low", catalog={}) == ("gemini-4-argon-low", "low")
+    assert "gemini-4-argon" in models.FALLBACK_MODELS
+    assert models.get_model_context_length("gemini-4-argon-high") == models.AGY_TRAJECTORY_LIMIT
+    caps = models.model_capabilities()
+    for model_id in ("gemini-4-argon", "gemini-4-argon-low", "gemini-4-argon-medium", "gemini-4-argon-high"):
+        assert caps[model_id]["supports_reasoning"] is True
+
+
+def test_argon_family_substitute_picks_newest_argon_not_flash():
+    catalog = models.parse_catalog("gemini-4-argon-low\ngemini-4-argon-high\ngemini-3.8-flash-high\n")
+    # a newer argon the account lacks falls back to the newest listed argon, never to flash
+    assert models.resolve_model("gemini-4.1-argon-high", catalog=catalog) == ("gemini-4-argon-high", "high")
+
+
+LIVE_159_CATALOG_TEXT = """\
+Fetching available models...
+gemini-4-argon-medium\tGemini 4 Argon (Medium)
+gemini-4-argon-high\tGemini 4 Argon (High)
+gemini-4-argon-low\tGemini 4 Argon (Low)
+gemini-4-hydrogen-high\tGemini 4 Hydrogen (High)
+gemini-4-hydrogen-xhigh\tGemini 4 Hydrogen (XHigh)
+gemini-4-hydrogen-medium\tGemini 4 Hydrogen (Medium)
+gemini-4-hydrogen-low\tGemini 4 Hydrogen (Low)
+gemini-pro-orchestrator-g1-pro\tOrchestrator (Argon)
+gemini-3.8-flash-high\tGemini 3.8 Flash (High)
+claude-opus-5-5-high\tClaude Opus 5.5 (High)
+gpt-oss-120b-medium\tGPT-OSS 120B (Medium)
+"""
+
+
+def test_hydrogen_xhigh_and_orchestrator_from_agy_159_catalog():
+    catalog = models.parse_catalog(LIVE_159_CATALOG_TEXT)
+    assert catalog["gemini-4-hydrogen"] == ("low", "medium", "high", "xhigh")
+    assert "gemini-4-hydrogen-xhigh" not in catalog
+    assert catalog["gemini-pro-orchestrator-g1-pro"] == ()
+    assert models.resolve_model("hydrogen", "xhigh", catalog=catalog) == ("gemini-4-hydrogen-xhigh", "xhigh")
+    assert models.resolve_model("gemini-4-hydrogen-xhigh", catalog=catalog) == ("gemini-4-hydrogen-xhigh", "xhigh")
+    assert models.resolve_model("hydrogen", "max", catalog=catalog) == ("gemini-4-hydrogen-xhigh", "xhigh")
+    # models without xhigh clamp to their strongest effort
+    assert models.resolve_model("argon", "xhigh", catalog=catalog) == ("gemini-4-argon-high", "high")
+    assert models.resolve_model("orchestrator", "high", catalog=catalog) == ("gemini-pro-orchestrator-g1-pro", None)
+
+
+def test_pro_requests_never_route_to_orchestrator():
+    catalog = models.parse_catalog(LIVE_159_CATALOG_TEXT)
+    assert models.resolve_model("pro", "high", catalog=catalog) == ("gemini-4-argon-high", "high")
+    assert models.resolve_model("gemini-2.5-pro", "low", catalog=catalog) == ("gemini-4-argon-low", "low")
+
+
+def test_hydrogen_fallback_without_catalog():
+    assert models.resolve_model("hydrogen", "xhigh", catalog={}) == ("gemini-4-hydrogen-xhigh", "xhigh")
+    assert models.model_capabilities()["gemini-4-hydrogen-xhigh"]["supports_reasoning"] is True
