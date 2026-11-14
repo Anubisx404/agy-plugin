@@ -44,6 +44,13 @@ turn's `result`. agy keeps the conversation in memory, so:
    transparently (fresh worker, or one-shot mode). An agy that rejects `--effort` gets it dropped.
    A second concurrent request in the same session, or a full pool, runs as a one-shot process.
 
+8. **Pre-started spare**: agy needs 8-20 s to start and open a conversation before it reads the first
+   prompt. The pool keeps one spare worker for the most recently used model/effort (and, at startup,
+   for Hermes' configured main model when its provider is `antigravity`), so a new session, `/new`
+   or a subagent starts on an already-running process (~3 s instead of ~10-20 s for a short reply).
+   The spare counts toward `AGY_MAX_WORKERS`, never evicts a real worker, is reaped like any idle
+   worker, and costs one idle agy process (~275 MB). `AGY_PREWARM=0` disables it.
+
 A failed, cancelled or interrupted turn always discards its worker: a half-finished agy trajectory is
 never reused.
 
@@ -142,6 +149,7 @@ or `-high`. `argon` resolves to Gemini 4 Argon (`gemini-4-argon`, low/medium/hig
 | `AGY_MODE` | (none) | Passed as `--mode`. |
 | `AGY_WORKER_IDLE_SECONDS` | `900` | Stop a worker after this long without a turn; `0` keeps workers until exit. |
 | `AGY_MAX_WORKERS` | `4` | Maximum concurrent persistent workers (each is a full agy process). |
+| `AGY_PREWARM` | `1` | Keep one pre-started spare worker so a new conversation skips agy's cold start; `0` disables. |
 | `AGY_DISABLE_PERSISTENT` | off | `1` runs every turn as a one-shot process (previous behaviour). |
 | `AGY_TIMEOUT_SECONDS` | `300` | Silence tolerated from agy when Hermes passes no timeout. |
 | `AGY_CONTEXT_LENGTH` | min(native, 239000) | Context window declared to Hermes. |

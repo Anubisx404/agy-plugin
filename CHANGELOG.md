@@ -5,7 +5,11 @@
 ### Added
 - Gemini 4 Hydrogen (`gemini-4-hydrogen`, efforts low/medium/high/xhigh; aliases `hydrogen`, `gemini-hydrogen`) and the Antigravity orchestrator (`gemini-pro-orchestrator-g1-pro`, no effort variants; alias `orchestrator`).
 - `xhigh` and `max` efforts pass through to `agy --effort` when a model supports them, otherwise the nearest supported effort is used.
+- Pre-started spare worker (`AGY_PREWARM`, default on): new conversations start on an already-running agy process. Measured first turn for a short reply: 2.5-3.6 s with a spare vs 9.5-19.8 s cold.
 - Gemini 4 Argon (`gemini-4-argon`, efforts low/medium/high) in the known-model table, fallback list and capabilities; aliases `argon` and `gemini-argon`; `argon` model family so a missing Argon version falls back to the newest listed Argon rather than Flash.
+
+### Changed
+- Models in the known table resolve without waiting for `agy models` (~2 s on the first turn of a process); the catalog refreshes in the background.
 
 ### Fixed
 - `gemini-4-hydrogen-xhigh` was parsed as a separate model without efforts.

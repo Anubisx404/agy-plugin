@@ -72,6 +72,12 @@ def max_workers() -> int:
     return int(env_float("AGY_MAX_WORKERS", default=float(DEFAULT_MAX_WORKERS)))
 
 
+def prewarm_enabled() -> bool:
+    """Keep one pre-started spare worker so a new session skips agy's 8-20 s cold start (AGY_PREWARM=0 disables)."""
+    value = (os.environ.get("AGY_PREWARM") or os.environ.get("ANTIGRAVITY_PREWARM") or "1").strip().lower()
+    return value not in ("0", "false", "no", "off")
+
+
 def mode_args() -> list[str]:
     mode = os.environ.get("AGY_MODE", "").strip()
     return ["--mode", mode] if mode else []
@@ -131,6 +137,7 @@ class AgyWorker:
         self.tools_sig: str | None = None
         self.usage_baseline: dict[str, int] = {}
         self.busy = False
+        self.spare = False  # pre-started for the next new conversation; never leased directly
         self.turns = 0
         self.last_used = time.monotonic()
         self._terminated = False
@@ -320,6 +327,7 @@ class WorkerPool:
         for worker in self._workers:
             if (
                 worker.busy
+                or worker.spare
                 or worker.session_key is not None
                 or worker.pool_key != key
                 or (worker.model, worker.effort) != (model, effort)
@@ -365,6 +373,47 @@ class WorkerPool:
             if not worker.alive():
                 self._retire(worker, keep_conversation=True)
         self._wake.set()
+        if lease.fresh:
+            # This request paid (or consumed) a cold start; have a spare ready for the next new conversation.
+            self.prewarm(command=worker.command, extra_args=worker.extra_args, model=worker.model, effort=worker.effort)
+
+    def prewarm(self, *, command: str, extra_args: Sequence[str], model: str, effort: str | None) -> None:
+        """Start a spare worker for (model, effort) in the background, if allowed and none exists.
+
+        agy spends 8-20 s starting up and creating its conversation before it reads the first prompt;
+        a spare does that ahead of time. It never evicts a real worker to make room for itself.
+        """
+        if not prewarm_enabled() or not self.enabled():
+            return
+        threading.Thread(
+            target=self._make_spare,
+            args=((command, tuple(extra_args)), model, effort),
+            name="agy-prewarm",
+            daemon=True,
+        ).start()
+
+    def _make_spare(self, key: Any, model: str, effort: str | None) -> None:
+        with self._lock:
+            if self._closed or not prewarm_enabled() or not self.enabled():
+                return
+            self._drop_dead()
+            if any(w.spare and w.pool_key == key and (w.model, w.effort) == (model, effort) for w in self._workers):
+                return
+            # At most one spare: the newest request decides which model it is for.
+            for old in [w for w in self._workers if w.spare and not w.busy]:
+                self._retire(old, keep_conversation=False)
+            if len([w for w in self._workers if w.alive()]) >= max_workers():
+                return
+            command, extra_args = key
+            try:
+                worker = AgyWorker(command=command, model=model, effort=effort, extra_args=extra_args)
+            except Exception as exc:  # a failed pre-start must never surface; the next turn spawns normally
+                logger.debug("Could not pre-start an agy worker: %s", exc)
+                return
+            worker.spare = True
+            self._workers.append(worker)
+            logger.info("Pre-started spare agy worker #%d for %s (effort=%s)", worker.id, model, effort)
+            self._ensure_reaper()
 
     def forget_session(self, session_key: str) -> None:
         """Start the session over: drop its idle worker and any resumable conversation."""
@@ -386,13 +435,33 @@ class WorkerPool:
     def _spawn(
         self, key: Any, model: str, effort: str | None, session_key: str | None, *, conversation_id: str | None = None
     ) -> AgyWorker | None:
+        if conversation_id is None:
+            spare = next(
+                (
+                    w
+                    for w in self._workers
+                    if w.spare
+                    and not w.busy
+                    and w.pool_key == key
+                    and (w.model, w.effort) == (model, effort)
+                    and w.alive()
+                ),
+                None,
+            )
+            if spare is not None:
+                spare.spare = False
+                spare.session_key = session_key
+                spare.last_used = time.monotonic()
+                logger.info("Using pre-started agy worker #%d (session=%s)", spare.id, session_key)
+                return spare
         limit = max_workers()
         live = [w for w in self._workers if w.alive()]
         while len(live) >= limit:
             idle = [w for w in live if not w.busy]
             if not idle:
                 return None
-            victim = min(idle, key=lambda w: (w.session_key is not None, w.last_used))
+            # Spares go first, then anonymous workers, then the least recently used session.
+            victim = min(idle, key=lambda w: (not w.spare, w.session_key is not None, w.last_used))
             self._retire(victim, keep_conversation=True)
             live.remove(victim)
         command, extra_args = key
@@ -493,6 +562,7 @@ __all__ = [
     "effort_args",
     "idle_seconds",
     "max_workers",
+    "prewarm_enabled",
     "mode_args",
     "worker_command",
 ]

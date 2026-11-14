@@ -23,6 +23,7 @@ except ImportError:  # loaded outside Hermes (tests, tooling)
 try:
     from . import client as _client
     from . import usage as _usage
+    from . import worker as _worker
     from .models import (
         FALLBACK_MODELS,
         MODEL_ALIASES,
@@ -33,10 +34,12 @@ try:
         load_catalog,
         normalize_effort,
     )
+    from .models import resolve_model as _resolve_model
     from .process import COMMAND_ENV_VARS, detect_login, which_agy
 except ImportError:
     import client as _client  # type: ignore[no-redef]
     import usage as _usage  # type: ignore[no-redef]
+    import worker as _worker  # type: ignore[no-redef]
     from models import (  # type: ignore[no-redef]
         FALLBACK_MODELS,
         MODEL_ALIASES,
@@ -47,6 +50,7 @@ except ImportError:
         load_catalog,
         normalize_effort,
     )
+    from models import resolve_model as _resolve_model  # type: ignore[no-redef]
     from process import COMMAND_ENV_VARS, detect_login, which_agy  # type: ignore[no-redef]
 
 AntigravityClient = _client.AntigravityClient
@@ -65,9 +69,53 @@ def _classify_api_error(
     return _client.classify_error(error, message)
 
 
+_startup_prewarm_done = False
+
+
+def _configured_main_model() -> tuple[str, Any] | None:
+    """(model, reasoning effort) when Hermes' configured main provider is this plugin, else None."""
+    try:
+        from hermes_cli.config import load_config_readonly
+    except Exception:
+        return None
+    try:
+        section = (load_config_readonly() or {}).get("model") or {}
+    except Exception:
+        return None
+    if not isinstance(section, dict):
+        return None
+    provider = str(section.get("provider") or "").strip().lower()
+    base_url = str(section.get("base_url") or "").strip().lower()
+    model = str(section.get("default") or section.get("model") or "").strip()
+    if not model or (provider != "antigravity" and not base_url.startswith("acp://antigravity")):
+        return None
+    return model, section.get("reasoning_effort")
+
+
+def _startup_prewarm(client: Any) -> None:
+    """Once per process: pre-start a worker for the configured main model while Hermes finishes starting."""
+    global _startup_prewarm_done
+    if _startup_prewarm_done:
+        return
+    _startup_prewarm_done = True
+    configured = _configured_main_model()
+    if configured is None or not _worker.prewarm_enabled():
+        return
+    model, effort = configured
+    try:
+        resolved, agy_effort = _resolve_model(model, effort)
+        _worker.POOL.prewarm(
+            command=client.resolve_command(), extra_args=client.extra_args, model=resolved, effort=agy_effort
+        )
+    except Exception as exc:  # never let a warm-up break client creation
+        logging.getLogger(__name__).debug("agy startup prewarm skipped: %s", exc)
+
+
 class AntigravityProfile(ProviderProfile):
     def create_client(self, **client_kwargs: Any) -> Any:
-        return AntigravityClient(**client_kwargs)
+        client = AntigravityClient(**client_kwargs)
+        _startup_prewarm(client)
+        return client
 
     def fetch_models(
         self,

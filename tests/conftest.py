@@ -33,6 +33,8 @@ _ENV_VARS = (
     "AGY_MODE",
     "AGY_WORKER_IDLE_SECONDS",
     "AGY_MAX_WORKERS",
+    "AGY_PREWARM",
+    "ANTIGRAVITY_PREWARM",
     "AGY_DISABLE_PERSISTENT",
     "AGY_TIMEOUT_SECONDS",
     "AGY_CONTEXT_LENGTH",
@@ -56,6 +58,9 @@ def _isolated(monkeypatch, tmp_path):
         monkeypatch.delenv(name, raising=False)
     # Keep agy log scanning away from the real home directory.
     monkeypatch.setenv("AGY_CONFIG_DIR", str(tmp_path / "agy-config"))
+    # Spare workers and background catalog loads would spawn the real agy; tests opt in explicitly.
+    monkeypatch.setenv("AGY_PREWARM", "0")
+    monkeypatch.setattr(models, "load_catalog_async", lambda: None)
     worker.POOL.reset()
     models._set_catalog_for_tests(None)
     yield

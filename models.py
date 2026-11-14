@@ -185,6 +185,13 @@ def load_catalog(timeout: float = 15.0, *, force: bool = False) -> dict[str, tup
         return catalog
 
 
+def load_catalog_async() -> None:
+    """Warm the catalog cache on a daemon thread (no-op while fresh or already loading)."""
+    if cached_catalog() is not None or _catalog_lock.locked():
+        return
+    threading.Thread(target=load_catalog, name="agy-catalog", daemon=True).start()
+
+
 def _set_catalog_for_tests(catalog: dict[str, tuple[str, ...]] | None) -> None:
     global _catalog
     _catalog = None if catalog is None else (time.monotonic() + _CATALOG_TTL, dict(catalog))
@@ -283,7 +290,12 @@ def resolve_model(
     if catalog is None:
         catalog = cached_catalog()
         if catalog is None:
-            catalog = load_catalog(timeout=10.0)
+            if base in KNOWN_EFFORTS:
+                # `agy models` takes ~2 s; don't put it in front of the first turn for a model we know.
+                # Refresh in the background so later requests see the live catalog.
+                load_catalog_async()
+            else:
+                catalog = load_catalog(timeout=10.0)
     if catalog and base not in catalog:
         substitute = _family_substitute(base, catalog)
         if substitute and substitute != base:
