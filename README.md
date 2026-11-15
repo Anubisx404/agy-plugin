@@ -109,6 +109,36 @@ Requirements: `agy` installed and signed in (run `agy` once in a terminal), and 
 model-provider plugin support. Profile fields an older Hermes does not know are skipped instead of
 failing the plugin load.
 
+## Updating
+
+If you installed the plugin with `hermes plugins install`, check for and apply updates in place without
+uninstalling:
+
+```bash
+hermes plugins check-updates
+hermes plugins update antigravity
+```
+
+Or omit the name (`hermes plugins update`) to update every installed plugin that has an update.
+
+If you cloned the repository manually into `~/.hermes/plugins/antigravity`, either adopt it into
+Hermes provenance tracking so `check-updates` and `update` manage it:
+
+```bash
+hermes plugins adopt antigravity
+hermes plugins update antigravity
+```
+
+or pull directly in the cloned directory:
+
+```bash
+git -C ~/.hermes/plugins/antigravity pull
+hermes plugins validate ~/.hermes/plugins/antigravity
+```
+
+Updated plugin code loads in new Hermes sessions. You can also enable unattended updates with
+`hermes plugins auto-update on`.
+
 ## Usage
 
 ```text
